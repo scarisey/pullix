@@ -38,6 +38,15 @@ pub enum NixCommandError {
     },
 }
 impl NixCommandError {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            NixCommandError::Build { .. } => "build",
+            NixCommandError::Execution { .. } => "execution",
+            NixCommandError::Switch { .. } => "switch",
+            NixCommandError::HomeManagerCommand { .. } => "home_manager",
+        }
+    }
+
     pub fn to_execution(error: impl Into<Box<dyn std::error::Error>> + Display) -> Self {
         Self::Execution {
             message: error.to_string(),

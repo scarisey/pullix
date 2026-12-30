@@ -282,3 +282,9 @@ The Home Manager module (`homeManagerModules.default`) exposes the same options 
 - **Type:** `list of path`
 - **Default:** `["/nix/var/nix/profiles/default/bin" "/run/current-system/sw/bin"]`
 - **Description:** Extra directories prepended to `PATH` when invoking `home-manager`, so that the correct `nix` binary is found even in a standalone Home Manager setup.
+
+## Observability
+
+Set `services.pullix.otelHttpEndpoint` to an OTLP/HTTP collector endpoint to export metrics and traces. Pullix exports deployment state, commit distance, poll health and deployment durations with resource attributes distinguishing hosts and deployment modes.
+
+See [`dashboards/README.md`](dashboards/README.md) for metric names, NixOS vs Home Manager semantics, collector setup notes, and instructions for importing [`dashboards/pullix.json`](dashboards/pullix.json) into Grafana.

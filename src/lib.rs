@@ -4,10 +4,11 @@ use std::time::Duration;
 
 use crate::{
     config::Config,
+    deploy::DeploymentOutcome,
     git::Git,
     nix_commands::NixCommands,
-    observability::{LastCommitMetric, RemoteStateMetric},
     systemd::ServiceHandler,
+    telemetry::{PollOutcome, Telemetry},
     webhooks::Webhooks,
 };
 use anyhow::Result;
@@ -21,16 +22,16 @@ pub mod git;
 pub mod nix_commands;
 pub mod observability;
 pub mod systemd;
+pub mod telemetry;
 pub mod webhooks;
 
-pub async fn run_pullix(
+pub async fn run_pullix<T: Telemetry + ?Sized>(
     config: &Config,
     git: &Git,
     nix_commands_for_test: &impl NixCommands,
     nix_commands_for_prod: &impl NixCommands,
     service_handler: &impl ServiceHandler,
-    last_commit_metric: LastCommitMetric,
-    remote_state: RemoteStateMetric,
+    telemetry: &T,
     webhooks: &impl Webhooks,
 ) -> Result<()> {
     let mut elapsed_secs = config.poll_interval_secs;
@@ -43,48 +44,106 @@ pub async fn run_pullix(
         let start_time = std::time::Instant::now();
         debug!("Imposed delay");
 
-        let deployments = deploy::Deployments::load_from_path(&config.actual_state_path()).await?;
+        let iteration = async {
+            let deployments =
+                deploy::Deployments::load_from_path(&config.actual_state_path()).await?;
 
-        let current_commits = git.sync_and_get_commits(config).await?;
-        debug!("Commits loaded {:?}", current_commits);
-        let last_commit_on_main = git.last_commit_on_main().await;
-        if let Some(commit) = last_commit_on_main {
-            debug!("Last commit on main: {:?}", commit);
-            remote_state.set(
-                &commit,
-                current_commits.get_prod(),
-                current_commits.get_test(),
-            );
+            let current_commits = git.sync_and_get_commits(config).await?;
+            debug!("Commits loaded {:?}", current_commits);
+            let last_commit_on_main = git.last_commit_on_main().await;
+            if let Some(commit) = last_commit_on_main {
+                debug!("Last commit on main: {:?}", commit);
+                telemetry.remote_state(config, &commit, &current_commits);
+            }
+
+            debug!("Deployments loaded");
+            if let Some(deployed) = deployments.last_deployment() {
+                debug!("Last deployment was: {:?}", deployed);
+                telemetry.deployment(config, deployed);
+            }
+            let mut next_action = deployments.should_deploy(&current_commits);
+            debug!("Next action for {:?}", next_action);
+            let stage = next_action.stage();
+            let deploy_start = std::time::Instant::now();
+            let execution = next_action
+                .run(
+                    config,
+                    nix_commands_for_test,
+                    nix_commands_for_prod,
+                    service_handler,
+                )
+                .await;
+            let deploy_duration = deploy_start.elapsed();
+
+            let restart_requested = match execution {
+                Ok(execution) => {
+                    if let Some(stage) = stage {
+                        let outcome = execution
+                            .deployed
+                            .and_then(|deployed| deployed.outcome())
+                            .unwrap_or(DeploymentOutcome::Failure);
+                        telemetry.deployment_attempt(
+                            config,
+                            stage,
+                            outcome,
+                            deploy_duration,
+                            execution.failure_kind,
+                        );
+                    }
+                    execution.restart_requested
+                }
+                Err(err) => {
+                    if let Some(stage) = stage {
+                        telemetry.deployment_attempt(
+                            config,
+                            stage,
+                            DeploymentOutcome::Failure,
+                            deploy_duration,
+                            Some("execution"),
+                        );
+                    }
+                    return Err(err);
+                }
+            };
+
+            let updated_deployments = next_action.deployments();
+            let current_deployments = updated_deployments.unwrap_or(&deployments);
+            if let Some(deployed) = current_deployments.last_deployment() {
+                telemetry.deployment(config, deployed);
+            }
+            telemetry.deployment_status(config, current_deployments);
+            if let Some(deployed) =
+                updated_deployments.and_then(|deployments| deployments.last_deployment())
+            {
+                webhooks.deployed_then_call(deployed).await?;
+            }
+
+            Ok(restart_requested)
         }
+        .await;
 
-        debug!("Deployments loaded");
-        if let Some(deployed) = deployments.last_deployment() {
-            debug!("Last deployment was: {:?}", deployed);
-            last_commit_metric.set(deployed)
+        let elapsed = start_time.elapsed();
+        match iteration {
+            Ok(restart_requested) => {
+                telemetry.poll(config, PollOutcome::Success, elapsed);
+                if restart_requested {
+                    telemetry.flush();
+                    service_handler.restart_self()?;
+                }
+            }
+            Err(err) => {
+                telemetry.poll(config, PollOutcome::Failure, elapsed);
+                telemetry.flush();
+                return Err(err);
+            }
         }
-        let mut next_action = deployments.should_deploy(&current_commits);
-        debug!("Next action for {:?}", next_action);
-        next_action
-            .run(
-                config,
-                nix_commands_for_test,
-                nix_commands_for_prod,
-                service_handler,
-            )
-            .await?;
-
-        if let Some(deployed) = next_action.deployments().and_then(|x| x.last_deployment()) {
-            last_commit_metric.set(deployed);
-            webhooks.deployed_then_call(deployed).await?;
-        };
-        elapsed_secs = start_time.elapsed().as_secs();
+        elapsed_secs = elapsed.as_secs();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use git2::Repository;
-    use opentelemetry::global;
     use tempfile::TempDir;
     use tokio::sync::mpsc::{Receiver, Sender};
 
@@ -92,7 +151,7 @@ mod tests {
     use crate::deploy::Deployed;
     use crate::flake::{FlakeRef, FlakeType};
     use crate::nix_commands::NixCommandError;
-    use crate::observability::DeploymentType;
+    use crate::telemetry::NoopTelemetry;
 
     use super::*;
     use crate::config::tests::make_config;
@@ -414,9 +473,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -432,8 +488,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -481,9 +536,6 @@ mod tests {
 
         let config = make_home_manager_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -499,8 +551,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -548,9 +599,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -566,8 +614,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -618,9 +665,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -636,8 +680,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -694,9 +737,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -712,8 +752,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -784,9 +823,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
 
         // Test channel uses the togglable mock (starts as FAIL)
         let nix_test = Arc::new(NixTestTogglable::new(false));
@@ -804,8 +840,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -888,9 +923,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -906,8 +938,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
@@ -965,9 +996,6 @@ mod tests {
 
         let config = make_pullix_config(repo.path(), &app_dir);
         let git = Git::default();
-        let meter = global::meter("pullix");
-        let last_commit_metric = LastCommitMetric::new(&meter, DeploymentType::NixOS);
-        let remote_state = RemoteStateMetric::new(&meter, DeploymentType::NixOS);
         let nix_test = Arc::new(NixTestTogglable::new(true));
         let nix_prod = Arc::new(NixTestTogglable::new(true));
         let ref_test = nix_test.clone();
@@ -983,8 +1011,7 @@ mod tests {
                         ref_test.as_ref(),
                         ref_prod.as_ref(),
                         &MockServiceHandler,
-                        last_commit_metric,
-                        remote_state,
+                        &NoopTelemetry,
                         &MockWebhooks,
                     )
                     .await
