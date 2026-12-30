@@ -28,4 +28,7 @@ devenv.local.yaml
 result
 result-*
 
+# Documentation build output
+/site
+
 .home/

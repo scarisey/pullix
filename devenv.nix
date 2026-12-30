@@ -15,6 +15,10 @@
     zlib
     docker-client
     direnv
+    (python3.withPackages (ps: [
+      ps.mkdocs
+      ps.mkdocs-material
+    ]))
   ];
 
   languages.rust = {

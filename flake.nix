@@ -39,6 +39,7 @@
         packages = {
           inherit pullix;
           default = pullix;
+          docs = pkgs.callPackage ./nix/docs.nix {};
           devenv = devenv.packages."${system}".default;
         };
 
