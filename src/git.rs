@@ -66,6 +66,12 @@ impl LatestCommits {
             LatestCommits::Distance { prod, .. } => Some(prod),
         }
     }
+    pub fn distance(&self) -> Option<isize> {
+        match self {
+            LatestCommits::Distance { distance, .. } => Some(*distance),
+            LatestCommits::Test(_) | LatestCommits::Prod(_) => None,
+        }
+    }
 }
 
 pub struct Git {

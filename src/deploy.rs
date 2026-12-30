@@ -12,6 +12,50 @@ use crate::{
     systemd::ServiceHandler,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeploymentStage {
+    Test,
+    Prod,
+}
+
+impl DeploymentStage {
+    pub const ALL: [Self; 2] = [Self::Test, Self::Prod];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Test => "test",
+            Self::Prod => "prod",
+        }
+    }
+}
+
+impl std::fmt::Display for DeploymentStage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeploymentOutcome {
+    Success,
+    Failure,
+}
+
+impl DeploymentOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure => "failure",
+        }
+    }
+}
+
+impl std::fmt::Display for DeploymentOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum Deployed {
     Init,
@@ -21,6 +65,26 @@ pub enum Deployed {
     ProdFailed(Commit),
 }
 impl Deployed {
+    pub fn stage(&self) -> Option<DeploymentStage> {
+        match self {
+            Deployed::Init => None,
+            Deployed::TestAligned(_) | Deployed::TestFailed(_) => Some(DeploymentStage::Test),
+            Deployed::ProdAligned(_) | Deployed::ProdFailed(_) => Some(DeploymentStage::Prod),
+        }
+    }
+
+    pub fn outcome(&self) -> Option<DeploymentOutcome> {
+        match self {
+            Deployed::Init => None,
+            Deployed::TestAligned(_) | Deployed::ProdAligned(_) => Some(DeploymentOutcome::Success),
+            Deployed::TestFailed(_) | Deployed::ProdFailed(_) => Some(DeploymentOutcome::Failure),
+        }
+    }
+
+    pub fn commit(&self) -> Option<&Commit> {
+        self.test_commit().or_else(|| self.prod_commit())
+    }
+
     pub fn test_commit(&self) -> Option<&Commit> {
         match self {
             Deployed::Init | Deployed::ProdAligned(_) | Deployed::ProdFailed(_) => None,
@@ -54,6 +118,10 @@ pub struct Deployments {
 impl Deployments {
     pub fn last_deployment(&self) -> Option<&Deployed> {
         self.history.last()
+    }
+
+    pub fn last_for_stage(&self, stage: DeploymentStage) -> Option<&Deployed> {
+        self.history.iter().rev().find(|d| d.stage() == Some(stage))
     }
 
     pub async fn load_from_path(path: &str) -> anyhow::Result<Self> {
@@ -166,6 +234,13 @@ impl Deployments {
 }
 
 #[derive(Debug)]
+pub struct DeploymentExecution<'a> {
+    pub deployed: Option<&'a Deployed>,
+    pub restart_requested: bool,
+    pub failure_kind: Option<&'static str>,
+}
+
+#[derive(Debug)]
 pub enum ShouldDeploy {
     Nothing,
     ToTest {
@@ -179,13 +254,21 @@ pub enum ShouldDeploy {
 }
 
 impl ShouldDeploy {
+    pub fn stage(&self) -> Option<DeploymentStage> {
+        match self {
+            ShouldDeploy::Nothing => None,
+            ShouldDeploy::ToTest { .. } => Some(DeploymentStage::Test),
+            ShouldDeploy::ToProd { .. } => Some(DeploymentStage::Prod),
+        }
+    }
+
     async fn execute_deployment<'a>(
         deployments: &'a mut Deployments,
         flake_ref: &FlakeRef,
         config: &Config,
         nix_commands: &impl NixCommands,
         service_handler: &impl ServiceHandler,
-    ) -> Result<Option<&'a Deployed>> {
+    ) -> Result<DeploymentExecution<'a>> {
         if let Err(err) = nix_commands.deploy(flake_ref, &config.hostname).await {
             error!("Error when launching nix command: {}", &err);
             deployments.set_last_failed();
@@ -193,27 +276,37 @@ impl ShouldDeploy {
                 .save_to_path(&config.actual_state_path(), config.keep_last)
                 .await?;
             err.report_error(config).await?;
-            Ok(deployments.last_deployment())
+            Ok(DeploymentExecution {
+                deployed: deployments.last_deployment(),
+                restart_requested: false,
+                failure_kind: Some(err.kind()),
+            })
         } else {
             deployments
                 .save_to_path(&config.actual_state_path(), config.keep_last)
                 .await?;
 
-            // Check if the pullix service itself has changed
-            if let Ok(service_changed) = service_handler.is_service_changed("pullix") {
+            // Check if the pullix service itself has changed. Restart is
+            // performed by the caller after metrics and webhooks have run.
+            let restart_requested = if let Ok(service_changed) =
+                service_handler.is_service_changed("pullix")
+            {
                 if service_changed {
                     info!("Pullix service has changed, restarting...");
-                    // This will replace the current process with a new one
-                    service_handler.restart_self()?;
                 }
+                service_changed
             } else {
                 info!(
                     "Could not check if service changed (systemctl might not be available or service doesn't exist)"
                 );
-            }
+                false
+            };
 
-            let last_deployed = deployments.last_deployment();
-            Ok(last_deployed)
+            Ok(DeploymentExecution {
+                deployed: deployments.last_deployment(),
+                restart_requested,
+                failure_kind: None,
+            })
         }
     }
 
@@ -237,10 +330,14 @@ impl ShouldDeploy {
         nix_commands_for_test: &impl NixCommands,
         nix_commands_for_prod: &impl NixCommands,
         service_handler: &impl ServiceHandler,
-    ) -> Result<Option<&Deployed>> {
+    ) -> Result<DeploymentExecution<'_>> {
         let (mut flake_test, mut flake_prod) = FlakeRef::from_config(&config.flake_repo);
         match self {
-            ShouldDeploy::Nothing => Ok(None),
+            ShouldDeploy::Nothing => Ok(DeploymentExecution {
+                deployed: None,
+                restart_requested: false,
+                failure_kind: None,
+            }),
             ShouldDeploy::ToTest {
                 deployments,
                 commit,
@@ -602,11 +699,17 @@ mod tests {
         };
         let current = make_latest_commits_prod_last("test123", "prod456");
         let mut should_deploy = deployments.should_deploy(&current);
-        let last_deployed = should_deploy
+        let execution = should_deploy
             .run(&config, &NixTestOk, &NixTestOk, &MockServiceHandler)
             .await;
 
-        assert!(matches!(last_deployed, Ok(Some(Deployed::ProdAligned(_)))));
+        assert!(matches!(
+            execution,
+            Ok(DeploymentExecution {
+                deployed: Some(Deployed::ProdAligned(_)),
+                ..
+            })
+        ));
 
         let state = tokio::fs::read_to_string(config.nixos_state_path())
             .await
@@ -632,13 +735,20 @@ mod tests {
         };
         let current = make_latest_commits_prod_last("test123", "prod456");
         let mut should_deploy = deployments.should_deploy(&current);
-        let last_deployed = should_deploy
+        let execution = should_deploy
             .run(&config, &NixTestOk, &NixTestKo, &MockServiceHandler)
             .await;
 
         assert!(
-            matches!(last_deployed, Ok(Some(Deployed::ProdFailed(_)))),
-            "last_deployed is {last_deployed:?}"
+            matches!(
+                execution,
+                Ok(DeploymentExecution {
+                    deployed: Some(Deployed::ProdFailed(_)),
+                    failure_kind: Some("execution"),
+                    ..
+                })
+            ),
+            "execution is {execution:?}"
         );
 
         let state = tokio::fs::read_to_string(config.nixos_state_path())
@@ -668,21 +778,33 @@ mod tests {
         let mut should_deploy = deployments.should_deploy(&current);
 
         // Run the first failed deployment
-        let last_deployed = should_deploy
+        let execution = should_deploy
             .run(&config, &NixTestKo, &NixTestKo, &MockServiceHandler)
             .await;
         assert!(
-            matches!(last_deployed, Ok(Some(Deployed::ProdFailed(_)))),
-            "last_deployed is {last_deployed:?}"
+            matches!(
+                execution,
+                Ok(DeploymentExecution {
+                    deployed: Some(Deployed::ProdFailed(_)),
+                    ..
+                })
+            ),
+            "execution is {execution:?}"
         );
 
         // Run the second failed deployment to check that last_report.json is recreated
-        let last_deployed = should_deploy
+        let execution = should_deploy
             .run(&config, &NixTestKo, &NixTestKo, &MockServiceHandler)
             .await;
         assert!(
-            matches!(last_deployed, Ok(Some(Deployed::ProdFailed(_)))),
-            "last_deployed is {last_deployed:?}"
+            matches!(
+                execution,
+                Ok(DeploymentExecution {
+                    deployed: Some(Deployed::ProdFailed(_)),
+                    ..
+                })
+            ),
+            "execution is {execution:?}"
         );
 
         // Assert that last_report.json exists
@@ -707,11 +829,14 @@ mod tests {
         };
         let current = make_latest_commits_prod_last("test123", "prod456");
         let mut should_deploy = deployments.should_deploy(&current);
-        let last_deployed = should_deploy
+        let execution = should_deploy
             .run(&config, &NixTestOk, &NixTestKo, &MockServiceHandler)
             .await;
 
-        assert!(matches!(last_deployed, Ok(None)));
+        assert!(matches!(
+            execution,
+            Ok(DeploymentExecution { deployed: None, .. })
+        ));
 
         let state_exists = tokio::fs::try_exists(config.nixos_state_path()).await;
 
