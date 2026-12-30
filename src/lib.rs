@@ -51,15 +51,14 @@ pub async fn run_pullix<T: Telemetry + ?Sized>(
             let current_commits = git.sync_and_get_commits(config).await?;
             debug!("Commits loaded {:?}", current_commits);
             let last_commit_on_main = git.last_commit_on_main().await;
-            if let Some(commit) = last_commit_on_main {
+            if let Some(commit) = &last_commit_on_main {
                 debug!("Last commit on main: {:?}", commit);
-                telemetry.remote_state(config, &commit, &current_commits);
+                telemetry.remote_state(config, commit, &current_commits);
             }
 
             debug!("Deployments loaded");
             if let Some(deployed) = deployments.last_deployment() {
                 debug!("Last deployment was: {:?}", deployed);
-                telemetry.deployment(config, deployed);
             }
             let mut next_action = deployments.should_deploy(&current_commits);
             debug!("Next action for {:?}", next_action);
@@ -108,10 +107,12 @@ pub async fn run_pullix<T: Telemetry + ?Sized>(
 
             let updated_deployments = next_action.deployments();
             let current_deployments = updated_deployments.unwrap_or(&deployments);
-            if let Some(deployed) = current_deployments.last_deployment() {
-                telemetry.deployment(config, deployed);
-            }
             telemetry.deployment_status(config, current_deployments);
+            telemetry.deployment_alignment(
+                config,
+                last_commit_on_main.as_ref(),
+                current_deployments,
+            );
             if let Some(deployed) =
                 updated_deployments.and_then(|deployments| deployments.last_deployment())
             {

@@ -45,7 +45,9 @@ The dashboard exposes `deployment_type`, `job`, and `instance` variables and inc
 - `pullix_remote_state{deployment_type,main_commit,prod_commit,test_commit}` — remote commit info
 - `pullix_commit_distance{deployment_type}` — signed test/prod distance (positive means test ahead)
 - `pullix_deployment_success{deployment_type,stage}` — 1 success, 0 failure per stage
-- `pullix_last_deployment_info{deployment_type,stage,outcome,commit}` — last deployment info
+- `pullix_last_deployment_info{deployment_type,stage,outcome,commit}` — last deployment attempt per stage
+- `pullix_deployment_aligned_main{deployment_type,stage}` — last successful stage deployment vs remote `main_commit`: 1 aligned, 0 not aligned, -1 unknown
+- `pullix_test_prod_aligned{deployment_type}` — last successful test commit vs last successful prod commit: 1 equal, 0 different, -1 unknown
 - `pullix_deployment_duration_seconds_bucket{deployment_type,stage,outcome}`
 - `pullix_deployment_failures_total{deployment_type,stage,kind}`
 - `pullix_poll_duration_seconds_bucket{deployment_type}`

@@ -40,7 +40,7 @@
       "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
       "options": {
         "mode": "markdown",
-        "content": "### Deployment mode semantics\n\n- **NixOS**: `test` runs `switch-to-configuration test` (activated, not boot default). `prod` runs `switch-to-configuration switch` (activated and boot default).\n- **Home Manager**: both `test` and `prod` run `home-manager switch`. A Home Manager `test` deployment is only a separate ref selection; it is **not** a non-persistent test activation or rollback stage. Most Home Manager setups use only `prodSpec`.\n\nThe dashboard can filter by `deployment_type`, `job`, and `instance`. Ensure your OTLP collector/Prometheus promotes `host.name` and `service.instance.id` resource attributes if you want per-host filtering."
+        "content": "### Deployment mode semantics\n\n- **NixOS**: `test` runs `switch-to-configuration test` (activated, not boot default). `prod` runs `switch-to-configuration switch` (activated and boot default).\n- **Home Manager**: both `test` and `prod` run `home-manager switch`. A Home Manager `test` deployment is only a separate ref selection; it is **not** a non-persistent test activation or rollback stage. Most Home Manager setups use only `prodSpec`.\n\nThe dashboard can filter by `deployment_type`, `job`, and `instance`. Ensure your OTLP collector/Prometheus promotes `host.name` and `service.instance.id` resource attributes if you want per-host filtering.\n\n**Alignment panels** compare the host's last **successful** test/prod deployments against the remote `main_commit` and against each other. Values: `1` aligned/equal, `0` not aligned/different, `-1` unknown."
       }
     },
     {
@@ -88,8 +88,8 @@
     {
       "id": 3,
       "type": "table",
-      "title": "Last deployment",
-      "description": "Stage, outcome, and commit of the last deployment. Stage/outcome are explicit labels on the new info metric.",
+      "title": "Last deployment per stage",
+      "description": "Stage, outcome, and commit of the last deployment attempt per stage.",
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
       "targets": [
@@ -456,6 +456,213 @@
               "options": {
                 "0": { "text": "Failure", "color": "red", "index": 0 },
                 "1": { "text": "Success", "color": "green", "index": 1 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 13,
+      "type": "state-timeline",
+      "title": "Deployment alignment",
+      "description": "Last successful deployment per stage compared with remote main_commit, plus whether last successful test and prod deployments are equal. Values: 1 aligned/equal, 0 not aligned/different, -1 unknown.",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 51 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "pullix_deployment_aligned_main{deployment_type=~\"$deployment_type\",job=~\"$job\",instance=~\"$instance\"}",
+          "format": "time_series",
+          "legendFormat": "{{instance}} / {{deployment_type}} / {{stage}} -> main",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "pullix_test_prod_aligned{deployment_type=~\"$deployment_type\",job=~\"$job\",instance=~\"$instance\"}",
+          "format": "time_series",
+          "legendFormat": "{{instance}} / {{deployment_type}} / test == prod",
+          "refId": "B"
+        }
+      ],
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": { "text": "Unknown", "color": "gray", "index": 0 },
+                "0": { "text": "Not aligned", "color": "red", "index": 1 },
+                "1": { "text": "Aligned", "color": "green", "index": 2 }
+              }
+            }
+          ],
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Test aligned to main",
+      "description": "Last successful test deployment commit compared with remote main_commit. 1 aligned, 0 not aligned, -1 unknown.",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 59 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "pullix_deployment_aligned_main{stage=\"test\",deployment_type=~\"$deployment_type\",job=~\"$job\",instance=~\"$instance\"}",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "stage": true },
+            "indexByName": {},
+            "renameByName": {
+              "deployment_type": "Mode",
+              "instance": "Instance",
+              "Value": "Test aligned to main"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": { "text": "Unknown", "color": "gray", "index": 0 },
+                "0": { "text": "Not aligned", "color": "red", "index": 1 },
+                "1": { "text": "Aligned", "color": "green", "index": 2 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Prod aligned to main",
+      "description": "Last successful prod deployment commit compared with remote main_commit. 1 aligned, 0 not aligned, -1 unknown.",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 59 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "pullix_deployment_aligned_main{stage=\"prod\",deployment_type=~\"$deployment_type\",job=~\"$job\",instance=~\"$instance\"}",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true, "stage": true },
+            "indexByName": {},
+            "renameByName": {
+              "deployment_type": "Mode",
+              "instance": "Instance",
+              "Value": "Prod aligned to main"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": { "text": "Unknown", "color": "gray", "index": 0 },
+                "0": { "text": "Not aligned", "color": "red", "index": 1 },
+                "1": { "text": "Aligned", "color": "green", "index": 2 }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 16,
+      "type": "table",
+      "title": "Test = prod",
+      "description": "Last successful test deployment commit compared with last successful prod deployment commit. 1 equal, 0 different, -1 unknown.",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 59 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "pullix_test_prod_aligned{deployment_type=~\"$deployment_type\",job=~\"$job\",instance=~\"$instance\"}",
+          "format": "table",
+          "instant": true,
+          "range": false,
+          "refId": "A"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": { "Time": true },
+            "indexByName": {},
+            "renameByName": {
+              "deployment_type": "Mode",
+              "instance": "Instance",
+              "Value": "Test = prod"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": { "text": "Unknown", "color": "gray", "index": 0 },
+                "0": { "text": "Different", "color": "red", "index": 1 },
+                "1": { "text": "Equal", "color": "green", "index": 2 }
               }
             }
           ]

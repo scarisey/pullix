@@ -4,7 +4,7 @@ use opentelemetry_sdk::{metrics::SdkMeterProvider, trace::SdkTracerProvider};
 
 use crate::{
     config::Config,
-    deploy::{Deployed, DeploymentOutcome, DeploymentStage, Deployments},
+    deploy::{DeploymentOutcome, DeploymentStage, Deployments},
     git::{Commit, LatestCommits},
     telemetry::{PollOutcome, Telemetry},
 };
@@ -54,12 +54,18 @@ impl Telemetry for OtelTelemetry {
         self.remote_state.record(config, main_commit, commits);
     }
 
-    fn deployment(&self, config: &Config, deployed: &Deployed) {
-        self.deployment.record_deployment(config, deployed);
-    }
-
     fn deployment_status(&self, config: &Config, deployments: &Deployments) {
         self.deployment.record_status(config, deployments);
+    }
+
+    fn deployment_alignment(
+        &self,
+        config: &Config,
+        main_commit: Option<&Commit>,
+        deployments: &Deployments,
+    ) {
+        self.deployment
+            .record_alignment(config, main_commit, deployments);
     }
 
     fn deployment_attempt(
