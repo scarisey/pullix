@@ -124,6 +124,14 @@ impl Deployments {
         self.history.iter().rev().find(|d| d.stage() == Some(stage))
     }
 
+    pub fn last_successful_commit_for_stage(&self, stage: DeploymentStage) -> Option<&Commit> {
+        self.history
+            .iter()
+            .rev()
+            .find(|d| d.stage() == Some(stage) && d.outcome() == Some(DeploymentOutcome::Success))
+            .and_then(|deployed| deployed.commit())
+    }
+
     pub async fn load_from_path(path: &str) -> anyhow::Result<Self> {
         let data = tokio::fs::read_to_string(path).await;
         let deployments = match data {
@@ -890,5 +898,28 @@ mod tests {
                 debug_data
             ),
         }
+    }
+
+    #[test]
+    fn test_last_successful_commit_for_stage_ignores_failed_attempts() {
+        let deployments = Deployments {
+            history: vec![
+                Deployed::Init,
+                Deployed::TestAligned(Commit::from("test-ok")),
+                Deployed::ProdAligned(Commit::from("prod-ok")),
+                Deployed::TestFailed(Commit::from("test-failed")),
+                Deployed::TestFailed(Commit::from("test-failed-2")),
+                Deployed::ProdFailed(Commit::from("prod-failed")),
+            ],
+        };
+
+        assert_eq!(
+            deployments.last_successful_commit_for_stage(DeploymentStage::Test),
+            Some(&Commit::from("test-ok"))
+        );
+        assert_eq!(
+            deployments.last_successful_commit_for_stage(DeploymentStage::Prod),
+            Some(&Commit::from("prod-ok"))
+        );
     }
 }

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::{
     config::Config,
-    deploy::{Deployed, DeploymentOutcome, DeploymentStage, Deployments},
+    deploy::{DeploymentOutcome, DeploymentStage, Deployments},
     git::{Commit, LatestCommits},
 };
 
@@ -21,9 +21,14 @@ pub enum PollOutcome {
 pub trait Telemetry {
     fn remote_state(&self, config: &Config, main_commit: &Commit, commits: &LatestCommits);
 
-    fn deployment(&self, config: &Config, deployed: &Deployed);
-
     fn deployment_status(&self, config: &Config, deployments: &Deployments);
+
+    fn deployment_alignment(
+        &self,
+        config: &Config,
+        main_commit: Option<&Commit>,
+        deployments: &Deployments,
+    );
 
     fn deployment_attempt(
         &self,
@@ -46,9 +51,15 @@ pub struct NoopTelemetry;
 impl Telemetry for NoopTelemetry {
     fn remote_state(&self, _config: &Config, _main_commit: &Commit, _commits: &LatestCommits) {}
 
-    fn deployment(&self, _config: &Config, _deployed: &Deployed) {}
-
     fn deployment_status(&self, _config: &Config, _deployments: &Deployments) {}
+
+    fn deployment_alignment(
+        &self,
+        _config: &Config,
+        _main_commit: Option<&Commit>,
+        _deployments: &Deployments,
+    ) {
+    }
 
     fn deployment_attempt(
         &self,

@@ -88,11 +88,16 @@ impl DeploymentObservation for Deployed {
 
 pub trait DeploymentHistoryObservation {
     fn last_for_stage(&self, stage: DeploymentStage) -> Option<&Deployed>;
+    fn last_successful_commit_for_stage(&self, stage: DeploymentStage) -> Option<&Commit>;
 }
 
 impl DeploymentHistoryObservation for Deployments {
     fn last_for_stage(&self, stage: DeploymentStage) -> Option<&Deployed> {
         Deployments::last_for_stage(self, stage)
+    }
+
+    fn last_successful_commit_for_stage(&self, stage: DeploymentStage) -> Option<&Commit> {
+        Deployments::last_successful_commit_for_stage(self, stage)
     }
 }
 
