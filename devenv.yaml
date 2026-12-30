@@ -6,5 +6,8 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
+  harness-jail:
+    url: github:scarisey/harness-jail
+    flake: true
 
 allowUnfree: true

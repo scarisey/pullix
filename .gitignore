@@ -27,3 +27,5 @@ devenv.local.yaml
 # Nix build results
 result
 result-*
+
+.home/

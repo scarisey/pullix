@@ -1,8 +1,11 @@
 {
+  inputs,
   pkgs,
   lib,
   ...
 }: {
+  imports = [ inputs.harness-jail.devenvModules.harness-jail ];
+
   packages = with pkgs; [
     openssl
     openssh_gssapi
@@ -48,4 +51,13 @@
   '';
 
   dotenv.disableHint = true;
+
+  services.harness-jail = {
+    enable = true;
+    package = pkgs.opencode;
+    command = "opencode";
+    enableNetwork = true;
+    clearEnv = true;
+    homeDir = ./.home;
+  };
 }
