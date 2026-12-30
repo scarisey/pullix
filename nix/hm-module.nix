@@ -38,13 +38,13 @@ with lib; let
       ref = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "Git reference (branch name)";
+        description = "Git reference (branch or tag name) to track; ignored when rev is set";
       };
 
       rev = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "Git revision (commit SHA or tag)";
+        description = "Full commit SHA to pin; takes precedence over ref";
       };
     };
   };
@@ -83,13 +83,13 @@ with lib; let
       prodSpec = mkOption {
         type = types.nullOr urlSpecConfig;
         default = null;
-        description = "Config for prod deployment (nixos-rebuild switch)";
+        description = "Config for prod deployment (home-manager switch)";
       };
 
       testSpec = mkOption {
         type = types.nullOr urlSpecConfig;
         default = null;
-        description = "Config for test deployment (nixos-rebuild test)";
+        description = "Config for test deployment (home-manager switch; test selects a ref, not a separate activation mode)";
       };
     };
   };
@@ -221,7 +221,7 @@ in {
 
     flakeRepo = mkOption {
       type = flakeRefType;
-      description = "Flake reference for test deployments";
+      description = "Repository flake and refs to deploy";
       example = literalExpression ''
         {
           type = "GitHub";
@@ -260,7 +260,7 @@ in {
 
     hostname = mkOption {
       type = types.str;
-      description = "Hostname to use for homeConfigurations lookup in flake";
+      description = "Hostname used with homeManager.username for homeConfigurations.<username>@<hostname> lookup in the flake";
     };
 
     environmentFile = mkOption {

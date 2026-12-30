@@ -1,0 +1,72 @@
+site_name: Pullix
+site_description: Pull-based deployment for NixOS and Home Manager flakes
+site_url: https://scarisey.github.io/pullix/
+repo_url: https://github.com/scarisey/pullix
+repo_name: scarisey/pullix
+edit_uri: edit/main/docs/
+
+strict: true
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - content.action.edit
+    - content.action.view
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - NixOS: getting-started/nixos.md
+      - Home Manager: getting-started/home-manager.md
+  - How it works: how-it-works.md
+  - Guides:
+      - Private repositories: guides/private-repositories.md
+      - Webhooks: guides/webhooks.md
+      - Observability: guides/observability.md
+      - Troubleshooting: guides/troubleshooting.md
+  - Reference:
+      - NixOS options: reference/nixos-options.md
+      - Home Manager options: reference/home-manager-options.md
+      - Metrics: reference/metrics.md
+  - Contributing: contributing.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+
+extra:
+  generator: false
+
+copyright: Copyright &copy; Sylvain Carisey. Licensed under Apache-2.0.

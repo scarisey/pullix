@@ -40,13 +40,13 @@ let
       ref = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "Git reference (branch name)";
+        description = "Git reference (branch or tag name) to track; ignored when rev is set";
       };
 
       rev = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "Git revision (commit SHA or tag)";
+        description = "Full commit SHA to pin; takes precedence over ref";
       };
     };
   };
@@ -85,13 +85,13 @@ let
       prodSpec = mkOption {
         type = types.nullOr urlSpecConfig;
         default = null;
-        description = "Config for prod deployment (nixos-rebuild switch)";
+        description = "Config for prod deployment (switch-to-configuration switch)";
       };
 
       testSpec = mkOption {
         type = types.nullOr urlSpecConfig;
         default = null;
-        description = "Config for test deployment (nixos-rebuild test)";
+        description = "Config for test deployment (switch-to-configuration test)";
       };
     };
   };
@@ -155,7 +155,7 @@ in
 
     flakeRepo = mkOption {
       type = flakeRefType;
-      description = "Flake reference for test deployments";
+      description = "Repository flake and refs to deploy";
       example = literalExpression ''
         {
           type = "GitHub";
