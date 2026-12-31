@@ -41,10 +41,16 @@ jobs:
           name: devenv
       - name: Install devenv.sh
         run: nix profile add nixpkgs#devenv
+      - name: Generate a token
+        id: generate-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.GH_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
       - name: Prepare update branch
         run: |
           git remote remove origin
-          git remote add origin https://${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git
+          git remote add origin https://${{ steps.generate-token.outputs.token }}@github.com/${{ github.repository }}.git
           git checkout -b ci/auto_update
       - name: Update flake inputs
         run: |
@@ -64,7 +70,7 @@ jobs:
           git diff --cached --quiet || git commit -m "build:update Cargo.lock & Cargo.toml"
       - name: Push changes to remote
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.generate-token.outputs.token }}
         run: |
           git push --force --set-upstream origin ci/auto_update
           gh pr create --title "CI:Auto Update" --body "Automatic update from CI" || true
